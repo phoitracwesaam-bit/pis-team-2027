@@ -1,5 +1,5 @@
 /* Nopico TEST 2: versioned public shell only; never cache API/private data. */
-const CACHE='nopico-v4-rc-shell-v41-20261218';
+const CACHE='nopico-v4-rc-shell-v42-20261218';
 const ASSETS=['./index.html','./config.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(async cache=>{
@@ -16,13 +16,3 @@ self.addEventListener('fetch',event=>{
  if(ASSETS.includes(path)&&!url.search)event.respondWith(caches.open(CACHE).then(async c=>await c.match(path)||fetch(req)));
 });
 
-// Optional FCM. Default background notification is shown by Firebase SDK for notification payloads.
-// A missing or offline Firebase setup must not break the public shell.
-try{
- importScripts('./config.js');
- const c=self.NOPICO_PWA_CONFIG;
- if(c&&c.firebase&&c.vapidKey){
-  importScripts('https://www.gstatic.com/firebasejs/12.5.0/firebase-app-compat.js','https://www.gstatic.com/firebasejs/12.5.0/firebase-messaging-compat.js');
-  firebase.initializeApp(c.firebase);firebase.messaging();
- }
-}catch(e){console.warn('FCM not available in this worker');}
