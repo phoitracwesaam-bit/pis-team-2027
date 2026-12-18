@@ -398,7 +398,8 @@ if('serviceWorker' in navigator){
 }
 $('pwaUpdate').onclick=handle(async()=>{if(!pwaRegistration){show('PWA chưa sẵn sàng.','err');return;}await pwaRegistration.update();if(pwaRegistration.waiting)showPwaWaiting(pwaRegistration.waiting);else show('Chưa có bản cập nhật mới.','good')});
 // OneSignal is loaded only after the user opens notification setup.
-let oneSdk=null,oneApp='',oneLoad=null,pushPreparedFor='';
+let oneSdk=null,oneApp='',oneLoad=null,pushPreparedFor='',pushEnabling=false;
+const PUSH_SCOPE='/pis-team-2027/push/onesignal/',PUSH_WORKER=PUSH_SCOPE+'OneSignalSDKWorker.js';
 function resetPushUI(){pushPreparedFor='';for(const id of ['pushEnable','pushDisable','pushInstall'])showSection(id,false);}
 function loadOne(appId){
  if(oneSdk&&oneApp===appId)return Promise.resolve(oneSdk);
@@ -408,7 +409,7 @@ function loadOne(appId){
    const timer=setTimeout(()=>reject(Error('Không tải được dịch vụ OneSignal. Thử đóng và mở lại Nopico.')),15000);
    window.OneSignalDeferred=window.OneSignalDeferred||[];
    window.OneSignalDeferred.push(async os=>{try{
-     await os.init({appId,serviceWorkerPath:'pis-team-2027/push/onesignal/OneSignalSDKWorker.js',serviceWorkerParam:{scope:'/pis-team-2027/push/onesignal/'},autoResubscribe:false,notifyButton:{enable:false},welcomeNotification:{disable:true},promptOptions:{slidedown:{prompts:[{type:'push',autoPrompt:false}]}}});
+     await os.init({appId,serviceWorkerPath:PUSH_WORKER,serviceWorkerParam:{scope:PUSH_SCOPE},autoResubscribe:false,notifyButton:{enable:false},welcomeNotification:{disable:true},promptOptions:{slidedown:{prompts:[{type:'push',autoPrompt:false}]}}});
      oneSdk=os;clearTimeout(timer);resolve(os);
    }catch(e){clearTimeout(timer);reject(Error('Không khởi tạo được OneSignal. Kiểm tra cấu hình Web Push.'));}});
    const script=document.createElement('script');script.src='https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';script.async=true;script.onerror=()=>{clearTimeout(timer);reject(Error('Không tải được OneSignal.'))};document.head.append(script);
@@ -420,20 +421,60 @@ $('pushSetup').onclick=handle(async()=>{
  if(!status.allowed)throw Error('Tài khoản chưa được cấp quyền thông báo.');
  if(currentProfile.role==='SUPER_ADMIN'&&!status.scheduled){showSection('pushInstall',true);show('Bấm Khởi động dịch vụ một lần để bắt đầu gửi Push.');return;}
  if(!status.scheduled)throw Error('Admin chưa khởi động dịch vụ Push.');
+ // Fetch (not navigate) to avoid the PWA shell fallback and check GitHub Pages itself.
+ let res;try{res=await fetch(PUSH_WORKER,{cache:'no-store'});}catch(e){throw Error('Push 4.2.1: Không kết nối được file OneSignal trên GitHub Pages.');}
+ if(!res.ok)throw Error('Push 4.2.1: File OneSignal chưa xuất bản (HTTP '+res.status+').');
+ const workerText=await res.text();if(!workerText.includes('OneSignalSDK.sw.js')||/^\s*<(!doctype|html)/i.test(workerText))throw Error('Push 4.2.1: Đường dẫn worker trả về sai nội dung.');
  const os=await loadOne(status.app_id);if(currentProfile?.staff_id!==uid)return;
  if(!os.Notifications.isPushSupported())throw Error('Điện thoại chưa hỗ trợ Push. Trên iPhone hãy mở Nopico từ màn hình chính (iOS 16.4 trở lên).');
  pushPreparedFor=uid;showSection('pushEnable',true);showSection('pushDisable',status.enabled||os.User.PushSubscription.optedIn);
- show(status.enabled?'Đã đăng ký thiết bị. Có thể bật lại nếu đã đổi quyền iOS.':'Bấm Bật thông báo và chọn Cho phép.','good');
+ show(status.enabled?'Push 4.2.1: Đã đăng ký thiết bị. Có thể bật lại nếu đã đổi quyền iOS.':'Push 4.2.1: Bấm Bật thông báo và chọn Cho phép.','good');
 });
 $('pushInstall').onclick=handle(async()=>{await rpc('pushInstall');showSection('pushInstall',false);show('Đã khởi động dịch vụ. Bấm Thông báo điện thoại để tiếp tục.','good')});
+function nativePushPermission(os){
+ return typeof Notification!=='undefined'?Notification.permission:(os.Notifications.permission?'granted':'default');
+}
+function pushReady(os){
+ const sub=os.User.PushSubscription;
+ return nativePushPermission(os)==='granted'&&!!sub.id&&!!sub.token&&sub.optedIn===true;
+}
+function waitPushReady(os,ms=30000){
+ return new Promise(resolve=>{
+  let timer=null,interval=null,finished=false;
+  const sub=os.User.PushSubscription;
+  const finish=(yes)=>{if(finished)return;finished=true;clearTimeout(timer);clearInterval(interval);try{sub.removeEventListener('change',check);os.Notifications.removeEventListener('permissionChange',check);}catch(e){}resolve(yes);};
+  const check=()=>{if(pushReady(os))finish(true);else if(nativePushPermission(os)==='denied')finish(false);};
+  sub.addEventListener('change',check);os.Notifications.addEventListener('permissionChange',check);
+  interval=setInterval(check,500);timer=setTimeout(()=>finish(false),ms);check();
+ });
+}
 $('pushEnable').onclick=handle(async()=>{
  const uid=currentProfile?.staff_id;if(!oneSdk||uid!==pushPreparedFor)throw Error('Mở Thông báo điện thoại trước.');
- // Native permission request/opt-in must start inside this click.
- await oneSdk.User.PushSubscription.optIn();
- for(let i=0;i<40&&(!oneSdk.User.PushSubscription.id||!oneSdk.User.PushSubscription.optedIn);i++)await new Promise(r=>setTimeout(r,250));
- const sub=oneSdk.User.PushSubscription;if(!sub.id||!sub.optedIn||!oneSdk.Notifications.permission)throw Error('Chưa cho phép thông báo. Kiểm tra Cài đặt điện thoại.');
- if(currentProfile?.staff_id!==uid||pushPreparedFor!==uid)return;
- await rpc('pushBind',{token:sub.id});showSection('pushDisable',true);show('Đã đăng ký thông báo trên điện thoại.','good');
+ if(pushEnabling)return;pushEnabling=true;$('pushEnable').disabled=true;
+ const os=oneSdk;
+ try{
+  const permission=nativePushPermission(os);
+  if(permission==='denied')throw Error('Push 4.2.1: iPhone đang từ chối quyền thông báo. Kiểm tra Cài đặt > Thông báo > Nopico.');
+  // Start directly inside the tap. On iOS let the SDK request the native permission;
+  // when already granted, optIn retries the provider subscription.
+  const ready=waitPushReady(os);
+  show('Push 4.2.1: Đang đăng ký thiết bị với OneSignal…');
+  const request=permission==='granted'?os.User.PushSubscription.optIn():os.Notifications.requestPermission();
+  let sdkError=false;Promise.resolve(request).catch(()=>{sdkError=true;});
+  const done=await ready;
+  if(currentProfile?.staff_id!==uid||pushPreparedFor!==uid)return;
+  if(!done){
+    const perm=nativePushPermission(os),sub=os.User.PushSubscription;
+    if(perm!=='granted')throw Error('Push 4.2.1: Điện thoại chưa cấp quyền ('+perm+').');
+    let reg=null;try{reg=await navigator.serviceWorker.getRegistration(PUSH_SCOPE);}catch(e){}
+    const correct=reg&&new URL(reg.scope).pathname===PUSH_SCOPE&&reg.active;
+    if(!correct)throw Error('Push 4.2.1: iPhone đã cấp quyền, nhưng worker OneSignal chưa hoạt động.');
+    if(!sub.token)throw Error('Push 4.2.1: iPhone đã cấp quyền, worker đã có, nhưng chưa nhận mã Push từ trình duyệt.'+(sdkError?' SDK báo lỗi.':''));
+    if(!sub.id)throw Error('Push 4.2.1: Đã có mã Push nhưng OneSignal chưa trả mã đăng ký.');
+    throw Error('Push 4.2.1: OneSignal chưa xác nhận thiết bị được đăng ký.');
+  }
+  await rpc('pushBind',{token:os.User.PushSubscription.id});showSection('pushDisable',true);show('Đã đăng ký thông báo trên điện thoại.','good');
+ }finally{pushEnabling=false;$('pushEnable').disabled=false;}
 });
 $('pushDisable').onclick=handle(async()=>{await rpc('pushUnbind');if(oneSdk)await oneSdk.User.PushSubscription.optOut();showSection('pushDisable',false);show('Đã tắt thông báo trên thiết bị này.','good')});
 $('logout').onclick=handle(async()=>{const u=currentProfile?.username;if(token)await rpc('forgetRemember');if(oneSdk)try{await oneSdk.User.PushSubscription.optOut()}catch(e){}if(u)keepRemember(u,null);try{localStorage.removeItem(LAST_USER);sessionStorage.removeItem('nopicoRCUpdateDraft')}catch(e){}resetSession();show('Đã đăng xuất. Đăng nhập bằng PIN để ghi nhớ lại.','good');});

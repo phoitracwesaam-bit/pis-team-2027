@@ -1,5 +1,5 @@
 /* Nopico TEST 2: versioned public shell only; never cache API/private data. */
-const CACHE='nopico-v4-rc-shell-v42-20261218';
+const CACHE='nopico-v4-rc-shell-v421-20261218';
 const ASSETS=['./index.html','./config.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(async cache=>{
@@ -11,7 +11,7 @@ self.addEventListener('activate',event=>{event.waitUntil((async()=>{for(const k 
 self.addEventListener('fetch',event=>{
  const req=event.request,url=new URL(req.url),scope=new URL(self.registration.scope);
  if(req.method!=='GET'||url.origin!==scope.origin||!url.pathname.startsWith(scope.pathname))return;
- if(req.mode==='navigate'){event.respondWith(caches.open(CACHE).then(async c=>await c.match('./index.html')||fetch(req)));return;}
+ if(req.mode==='navigate'&&(url.pathname===scope.pathname||url.pathname===scope.pathname+'index.html')){event.respondWith(caches.open(CACHE).then(async c=>await c.match('./index.html')||fetch(req)));return;}
  const path='./'+url.pathname.slice(scope.pathname.length);
  if(ASSETS.includes(path)&&!url.search)event.respondWith(caches.open(CACHE).then(async c=>await c.match(path)||fetch(req)));
 });
