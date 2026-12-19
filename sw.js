@@ -1,5 +1,5 @@
 /* Nopico TEST 2: versioned public shell only; never cache API/private data. */
-const CACHE='nopico-v4-rc-shell-v461-20261219';
+const CACHE='nopico-v4-rc-shell-v47-20261220';
 const ASSETS=['./index.html','./config.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(async cache=>{
